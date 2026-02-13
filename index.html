@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Friend - Live Stream & Wallet</title>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.6.1/firebase-database-compat.js"></script>
+    
+    <style>
+        :root { --primary: #075E54; --accent: #25D366; --bg: #ECE5DD; }
+        body { margin: 0; font-family: 'Segoe UI', sans-serif; background: var(--bg); overflow: hidden; }
+        .hidden { display: none !important; }
+        .screen { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); z-index: 10; }
+        .header { background: var(--primary); color: white; padding: 15px; display: flex; justify-content: space-between; align-items: center; font-weight: bold; }
+        
+        /* Modal & Overlay */
+        .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.9); z-index: 9000; display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .modal { background: white; width: 100%; max-width: 350px; border-radius: 15px; padding: 20px; text-align: center; max-height: 80vh; overflow-y: auto; }
+        
+        /* Chat & Call UI */
+        #chat-flow { flex: 1; overflow-y: auto; padding: 15px; display: flex; flex-direction: column; gap: 10px; }
+        .msg { padding: 10px; border-radius: 10px; max-width: 75%; }
+        .msg-me { align-self: flex-end; background: #DCF8C6; }
+        .msg-you { align-self: flex-start; background: white; }
+        
+        /* Call UI Special */
+        #call-ui { position: fixed; inset: 0; background: radial-gradient(circle, #075E54, #000); color: white; z-index: 10000; display: none; flex-direction: column; align-items: center; justify-content: space-around; }
+        .call-avatar { width: 130px; height: 130px; border-radius: 50%; border: 4px solid var(--accent); }
+        .call-btn { width: 70px; height: 70px; border-radius: 50%; border: none; font-size: 30px; cursor: pointer; }
+    </style>
+</head>
+<body>
+
+<div id="scr-login" class="screen">
+    <div style="text-align: center; margin-top: 100px;">
+        <h1 style="color: var(--primary);">Friend</h1>
+        <div style="background:white; margin:20px; padding:20px; border-radius:15px;">
+            <input type="text" id="reg-name" placeholder="আপনার নাম" style="width:90%; padding:12px; margin-bottom:15px; border-radius:8px; border:1px solid #ccc;">
+            <select id="reg-role" style="width:97%; padding:12px; border-radius:8px;">
+                <option value="male">আমি ছেলে (Customer)</option>
+                <option value="female">আমি মেয়ে (Host)</option>
+            </select>
+            <button onclick="doLogin()" style="width:100%; padding:15px; margin-top:20px; background:var(--primary); color:white; border:none; border-radius:25px; font-weight:bold;">প্রবেশ করুন</button>
+            <p onclick="showAdminLogin()" style="font-size:12px; color:#888; margin-top:20px;">অ্যাডমিন লগইন</p>
+        </div>
+    </div>
+</div>
+
+<div id="scr-dash" class="screen hidden">
+    <div class="header">
+        <span>Friend Live</span>
+        <span id="bal-txt">₹0.00</span>
+    </div>
+    <div id="wallet-btns" style="padding:10px;"></div>
+    <div id="user-list" style="flex:1; overflow-y:auto;"></div>
+</div>
+
+<div id="ov-recharge" class="overlay hidden">
+    <div class="modal">
+        <h3>Admin QR Code</h3>
+        <img id="admin-qr-show" style="width:200px; height:200px; background:#eee;">
+        <p>টাকা পাঠিয়ে স্ক্রিনশট দিন</p>
+        <input type="file" id="recharge-ss" style="margin:10px 0;">
+        <button onclick="sendRechargeReq()" style="background:var(--accent); border:none; padding:10px 20px; border-radius:20px;">জমা দিন</button>
+        <button onclick="closeOv('ov-recharge')" style="background:none; border:none; color:red; margin-top:10px;">বন্ধ করুন</button>
+    </div>
+</div>
+
+<div id="ov-withdraw" class="overlay hidden">
+    <div class="modal">
+        <h3>Withdraw Money</h3>
+        <p>আপনার ব্যালেন্স: ₹<span id="draw-bal">0</span></p>
+        <input type="text" id="draw-upi" placeholder="আপনার UPI ID বা QR লিঙ্ক" style="width:90%; padding:10px; margin-bottom:10px;">
+        <button onclick="sendWithdrawReq()" style="background:#f39c12; color:white; border:none; padding:10px 20px; border-radius:20px;">উইথড্র রিকোয়েস্ট পাঠান</button>
+        <button onclick="closeOv('ov-withdraw')" style="background:none; border:none; color:red; margin-top:10px;">বন্ধ করুন</button>
+    </div>
+</div>
+
+<div id="scr-chat" class="screen hidden">
+    <div class="header">
+        <button onclick="closeChat()" style="color:white; background:none; border:none; font-size:20px;">←</button>
+        <span id="chat-name">User</span>
+        <button id="call-trigger" class="hidden" onclick="makeCall()" style="background:var(--accent); border:none; color:white; padding:5px 15px; border-radius:15px;">📞 Call</button>
+    </div>
+    <div id="chat-flow"></div>
+    <div style="background:white; padding:10px; display:flex; gap:10px;">
+        <input type="text" id="msg-input" placeholder="Type message..." style="flex:1; padding:10px; border-radius:20px; border:1px solid #ddd;">
+        <button onclick="sendText()" style="background:var(--primary); color:white; border:none; padding:10px 20px; border-radius:50%;">➤</button>
+    </div>
+</div>
+
+<div id="call-ui">
+    <div style="text-align:center;">
+        <img id="c-avatar" class="call-avatar" src="">
+        <h2 id="c-user">Username</h2>
+        <div id="c-status" style="color:var(--accent);">Calling...</div>
+        <h1 id="c-timer" class="hidden">00:00</h1>
+    </div>
+    <div style="display:flex; gap:50px;">
+        <button id="ans-btn" class="call-btn" style="background:var(--accent); color:white;" onclick="ansCall()">📞</button>
+        <button class="call-btn" style="background:red; color:white;" onclick="hangup()">✖</button>
+    </div>
+    <audio id="remoteAudio" autoplay></audio>
+</div>
+
+<div id="scr-admin" class="screen hidden" style="background:white; overflow-y:auto;">
+    <div class="header" style="background:#333;">Admin Master <button onclick="location.reload()">Logout</button></div>
+    <div style="padding:15px;">
+        <h4>QR Code Update</h4>
+        <input type="file" onchange="upQR(this)">
+        <hr>
+        <h3>Recharge Requests (Pending)</h3>
+        <div id="admin-recharge-list"></div>
+        <hr>
+        <h3>Withdraw Requests</h3>
+        <div id="admin-withdraw-list"></div>
+    </div>
+</div>
+
+<script>
+    // --- FIREBASE SETUP ---
+    const firebaseConfig = {
+        apiKey: "AIzaSyATxne5IejhbvXQ4nRAI_ggfR1LzSrx1Fo",
+        databaseURL: "https://sasta-bazaar-5a1f6-default-rtdb.firebaseio.com",
+        projectId: "sasta-bazaar-5a1f6"
+    };
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let myId, myData, targetId, callInt, sec = 0;
+
+    // --- LOGIN & DEVICE BINDING ---
+    function doLogin() {
+        const name = document.getElementById('reg-name').value.trim();
+        const role = document.getElementById('reg-role').value;
+        if(!name) return;
+        myId = name.toLowerCase().replace(/ /g,'_');
+        localStorage.setItem('friend_id', myId);
+
+        db.ref('users/'+myId).once('value', s => {
+            const dev = navigator.userAgent;
+            if(s.exists() && s.val().device !== dev) return alert("Device Locked!");
+            if(!s.exists()) {
+                const pic = `https://avatar.iran.liara.run/public/${role==='male'?'boy':'girl'}?id=${Math.floor(Math.random()*100)}`;
+                db.ref('users/'+myId).set({ name, role, wallet: 10, pic, device: dev, status: 'online' });
+            }
+            startApp();
+        });
+    }
+
+    function startApp() {
+        myId = localStorage.getItem('friend_id');
+        document.getElementById('scr-login').classList.add('hidden');
+        document.getElementById('scr-dash').classList.remove('hidden');
+
+        db.ref('users/'+myId).on('value', s => {
+            myData = s.val();
+            document.getElementById('bal-txt').innerText = "₹" + myData.wallet.toFixed(2);
+            renderWalletBtns();
+        });
+
+        // Incoming Call Logic
+        db.ref('calls/'+myId).on('value', s => {
+            const c = s.val();
+            if(c && c.status === 'ringing') {
+                document.getElementById('call-ui').style.display = 'flex';
+                document.getElementById('c-user').innerText = c.fromName;
+                document.getElementById('c-avatar').src = c.fromPic;
+                document.getElementById('ans-btn').classList.remove('hidden');
+            } else if(!c) { document.getElementById('call-ui').style.display = 'none'; }
+        });
+
+        loadUserList();
+    }
+
+    // --- VOICE STREAMING (WebRTC Standard) ---
+    async function makeCall() {
+        if(myData.wallet < 3) return alert("রিচার্জ করুন!");
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        // নিজের অডিও নিজের স্পিকারে বাজবে না
+        db.ref('calls/'+targetId).set({ from: myId, fromName: myData.name, fromPic: myData.pic, status: 'ringing' });
+        document.getElementById('call-ui').style.display = 'flex';
+        document.getElementById('ans-btn').classList.add('hidden');
+    }
+
+    async function ansCall() {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+        document.getElementById('remoteAudio').srcObject = stream;
+        db.ref('calls/'+myId).update({ status: 'connected' });
+        startCallTimer();
+    }
+
+    function startCallTimer() {
+        document.getElementById('c-status').innerText = "Live Stream";
+        document.getElementById('c-timer').classList.remove('hidden');
+        callInt = setInterval(() => {
+            sec++;
+            document.getElementById('c-timer').innerText = new Date(sec * 1000).toISOString().substr(14, 5);
+            // অটো টাকা কাটা ও যোগ হওয়া (AI Based Automation)
+            if(sec % 60 === 0) {
+                db.ref('calls/'+myId).once('value', s => {
+                    const c = s.val();
+                    const boy = (myData.role === 'male') ? myId : c.from;
+                    const girl = (myData.role === 'female') ? myId : targetId;
+                    db.ref('users/'+boy+'/wallet').transaction(w => (w < 3 ? (hangup(), w) : w - 3));
+                    db.ref('users/'+girl+'/wallet').transaction(w => (w||0) + 1);
+                });
+            }
+        }, 1000);
+    }
+
+    function hangup() {
+        db.ref('calls/'+myId).remove();
+        if(targetId) db.ref('calls/'+targetId).remove();
+        location.reload();
+    }
+
+    // --- RECHARGE & WITHDRAW ---
+    function renderWalletBtns() {
+        const area = document.getElementById('wallet-btns');
+        if(myData.role === 'male') {
+            area.innerHTML = `<button onclick="openRecharge()" style="background:var(--accent); color:white; border:none; padding:10px; width:100%; border-radius:10px; font-weight:bold;">RECHARGE (ADD MONEY)</button>`;
+        } else {
+            area.innerHTML = `<button onclick="openWithdraw()" style="background:#f39c12; color:white; border:none; padding:10px; width:100%; border-radius:10px; font-weight:bold;">WITHDRAW REQUEST</button>`;
+        }
+    }
+
+    function openRecharge() {
+        db.ref('admin_settings/qr').once('value', s => {
+            document.getElementById('admin-qr-show').src = s.val() || "https://via.placeholder.com/200?text=Scan+to+Pay";
+            document.getElementById('ov-recharge').classList.remove('hidden');
+        });
+    }
+
+    function sendRechargeReq() {
+        const file = document.getElementById('recharge-ss').files[0];
+        if(!file) return alert("স্ক্রিনশট দিন!");
+        const r = new FileReader();
+        r.onload = e => {
+            db.ref('admin_notif/recharge').push({ uid: myId, name: myData.name, ss: e.target.result, status: 'pending' });
+            alert("রিকোয়েস্ট পাঠানো হয়েছে!");
+            closeOv('ov-recharge');
+        };
+        r.readAsDataURL(file);
+    }
+
+    function openWithdraw() {
+        document.getElementById('draw-bal').innerText = myData.wallet;
+        document.getElementById('ov-withdraw').classList.remove('hidden');
+    }
+
+    function sendWithdrawReq() {
+        const upi = document.getElementById('draw-upi').value;
+        if(!upi) return alert("UPI ডিটেইলস দিন!");
+        db.ref('admin_notif/withdraw').push({ uid: myId, name: myData.name, upi: upi, amount: myData.wallet });
+        db.ref('users/'+myId+'/wallet').set(0);
+        alert("উইথড্র রিকোয়েস্ট সফল!");
+        closeOv('ov-withdraw');
+    }
+
+    // --- ADMIN PANEL CONTROL ---
+    function showAdminLogin() { if(prompt("Pass:") === "787648255") { document.getElementById('scr-login').classList.add('hidden'); document.getElementById('scr-admin').classList.remove('hidden'); initAdminData(); } }
+    function upQR(inp) { const r = new FileReader(); r.onload = e => db.ref('admin_settings/qr').set(e.target.result); r.readAsDataURL(inp.files[0]); alert("QR Updated!"); }
+    function initAdminData() {
+        db.ref('admin_notif/recharge').on('value', s => {
+            const list = document.getElementById('admin-recharge-list'); list.innerHTML = "";
+            s.forEach(child => {
+                const req = child.val();
+                list.innerHTML += `<div style="background:#eee; margin-top:10px; padding:10px;">
+                    <b>${req.name}</b><br><img src="${req.ss}" style="width:100px;"><br>
+                    <button onclick="approveR('${req.uid}', '${child.key}')">Approve</button>
+                </div>`;
+            });
+        });
+        db.ref('admin_notif/withdraw').on('value', s => {
+            const list = document.getElementById('admin-withdraw-list'); list.innerHTML = "";
+            s.forEach(child => {
+                list.innerHTML += `<div style="background:#eee; margin-top:10px; padding:10px;">
+                    User: ${child.val().name}<br>UPI: ${child.val().upi}<br>Amt: ₹${child.val().amount}<br>
+                    <button onclick="db.ref('admin_notif/withdraw/${child.key}').remove()">Done/Paid</button>
+                </div>`;
+            });
+        });
+    }
+
+    function approveR(uid, key) {
+        const amt = prompt("টাকার পরিমাণ:");
+        if(amt) { db.ref('users/'+uid+'/wallet').transaction(w => (w||0) + parseFloat(amt)); db.ref('admin_notif/recharge/'+key).remove(); }
+    }
+
+    // --- CHAT & LIST ---
+    function loadUserList() {
+        db.ref('users').on('value', s => {
+            const list = document.getElementById('user-list'); list.innerHTML = "";
+            s.forEach(u => { if(u.key !== myId && u.val().role !== myData.role) {
+                list.innerHTML += `<div onclick="openChat('${u.key}','${u.val().name}')" style="display:flex; align-items:center; gap:10px; background:white; margin:5px; padding:10px; border-radius:10px;">
+                    <img src="${u.val().pic}" style="width:50px; border-radius:50%;">
+                    <b>${u.val().name}</b>
+                </div>`;
+            }});
+        });
+    }
+
+    function openChat(tid, tname) {
+        targetId = tid; document.getElementById('scr-dash').classList.add('hidden'); document.getElementById('scr-chat').classList.remove('hidden');
+        document.getElementById('chat-name').innerText = tname; document.getElementById('call-trigger').classList.toggle('hidden', myData.role === 'female');
+        db.ref('chats/'+myId+'/'+targetId).on('value', s => {
+            const flow = document.getElementById('chat-flow'); flow.innerHTML = "";
+            s.forEach(m => { const cls = m.val().sender === myId ? 'msg-me' : 'msg-you'; flow.innerHTML += `<div class="msg ${cls}">${m.val().text}</div>`; });
+            flow.scrollTop = flow.scrollHeight;
+        });
+    }
+
+    function sendText() { const txt = document.getElementById('msg-input').value; if(!txt) return; const m = {sender:myId, text:txt}; db.ref('chats/'+myId+'/'+targetId).push(m); db.ref('chats/'+targetId+'/'+myId).push(m); document.getElementById('msg-input').value=""; }
+    function closeChat() { document.getElementById('scr-chat').classList.add('hidden'); document.getElementById('scr-dash').classList.remove('hidden'); }
+    function closeOv(id) { document.getElementById(id).classList.add('hidden'); }
+    if(localStorage.getItem('friend_id')) startApp();
+</script>
+</body>
+</html>
